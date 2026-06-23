@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useGetNearbyFlights, useGetHomeLocation, useRecordFlight } from "@workspace/api-client-react";
@@ -141,6 +141,28 @@ export default function LiveMap() {
   const [showAirports, setShowAirports] = useState(true);
   const [airportsLoading, setAirportsLoading] = useState(false);
   const lastFetchKey = useRef<string>("");
+
+  // Projected track state
+  const [showTracks, setShowTracks] = useState(true);
+
+  const trackMinutes = 5; // projection length
+
+  // Compute projected destination point after `minutes` at current speed/heading
+  function projectTrack(
+    lat: number,
+    lon: number,
+    heading: number | null,
+    velocity: number | null,
+    minutes: number
+  ): [number, number] | null {
+    if (!heading || !velocity || velocity <= 0) return null;
+    const rad = (heading * Math.PI) / 180;
+    const distM = velocity * 60 * minutes; // m/s -> m in given minutes
+    // Haversine approximation for small distances
+    const latOffset = ((distM * Math.cos(rad)) / 6371000) * (180 / Math.PI);
+    const lonOffset = ((distM * Math.sin(rad)) / 6371000) * (180 / Math.PI) / Math.cos((lat * Math.PI) / 180);
+    return [lat + latOffset, lon + lonOffset];
+  }
 
   const setGpsLocation = useCallback((coords: [number, number] | null) => {
     setGpsLocationState(coords);
@@ -341,6 +363,28 @@ export default function LiveMap() {
                 </button>
               </div>
 
+              {/* Track projection toggle */}
+              <div className="flex justify-between items-center text-muted-foreground pt-1">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block w-2.5 h-0.5 border-t-2 border-dashed"
+                    style={{ borderColor: "rgb(34,197,94)" }}
+                  />
+                  TRACKS
+                  <span className="text-[9px] text-muted-foreground">({trackMinutes} min)</span>
+                </span>
+                <button
+                  onClick={() => setShowTracks((v) => !v)}
+                  className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${
+                    showTracks
+                      ? "border-green-500/60 text-green-500 bg-green-500/10"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {showTracks ? "ON" : "OFF"}
+                </button>
+              </div>
+
               <Button
                 variant="outline"
                 size="sm"
@@ -475,6 +519,32 @@ export default function LiveMap() {
                 </Popup>
               </Marker>
             ))}
+
+          {/* Projected track lines */}
+          {showTracks &&
+            flightsData?.flights?.map((flight: LiveFlight) => {
+              if (!flight.latitude || !flight.longitude) return null;
+              const end = projectTrack(
+                flight.latitude,
+                flight.longitude,
+                flight.heading,
+                flight.velocity,
+                trackMinutes
+              );
+              if (!end) return null;
+              return (
+                <Polyline
+                  key={`track-${flight.icao24}`}
+                  positions={[[flight.latitude, flight.longitude], end]}
+                  pathOptions={{
+                    color: "rgb(34,197,94)",
+                    weight: 1.5,
+                    dashArray: "6 4",
+                    opacity: 0.6,
+                  }}
+                />
+              );
+            })}
 
           {/* Aircraft markers */}
           {flightsData?.flights?.map(
