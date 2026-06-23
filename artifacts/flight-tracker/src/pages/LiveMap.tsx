@@ -18,13 +18,19 @@ L.Icon.Default.mergeOptions({
 
 const DEFAULT_CENTER: [number, number] = [40.7128, -74.006];
 
-function MapUpdater({ center }: { center: [number, number] }) {
-  const map = useMap();
-  useEffect(() => {
-    map.setView(center, map.getZoom());
-  }, [center, map]);
-  return null;
+// ── Types ────────────────────────────────────────────────────────────────────
+
+interface Airport {
+  id: number;
+  lat: number;
+  lon: number;
+  name: string;
+  icao: string | null;
+  iata: string | null;
+  type: string;
 }
+
+// ── Icon factories ────────────────────────────────────────────────────────────
 
 const createPlaneIcon = (heading: number | null) =>
   L.divIcon({
@@ -34,6 +40,65 @@ const createPlaneIcon = (heading: number | null) =>
     iconAnchor: [11, 11],
   });
 
+// Runway/terminal icon — amber to stand out from cyan aircraft
+const createAirportIcon = (isLarge: boolean) =>
+  L.divIcon({
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:${isLarge ? 28 : 22}px;height:${isLarge ? 28 : 22}px;background:rgba(251,191,36,0.15);border:1.5px solid rgb(251,191,36);border-radius:4px;box-shadow:0 0 8px rgba(251,191,36,0.4)">
+      <svg xmlns="http://www.w3.org/2000/svg" width="${isLarge ? 14 : 11}" height="${isLarge ? 14 : 11}" viewBox="0 0 24 24" fill="rgb(251,191,36)">
+        <path d="M21 10H3M21 6H3M7 14l-4 4h18l-4-4M12 2v4M8 2v4M16 2v4"/>
+        <rect x="3" y="18" width="18" height="3" rx="1"/>
+      </svg>
+    </div>`,
+    className: "bg-transparent border-none",
+    iconSize: [isLarge ? 28 : 22, isLarge ? 28 : 22],
+    iconAnchor: [isLarge ? 14 : 11, isLarge ? 14 : 11],
+  });
+
+// ── Overpass airport fetcher ──────────────────────────────────────────────────
+
+function bboxFromCenter(lat: number, lon: number, radiusKm: number) {
+  const latD = radiusKm / 111;
+  const lonD = radiusKm / (111 * Math.cos((lat * Math.PI) / 180));
+  return { laMin: lat - latD, laMax: lat + latD, loMin: lon - lonD, loMax: lon + lonD };
+}
+
+async function fetchAirportsFromOverpass(
+  lat: number,
+  lon: number,
+  radiusKm: number
+): Promise<Airport[]> {
+  const { laMin, laMax, loMin, loMax } = bboxFromCenter(lat, lon, radiusKm);
+  const bbox = `${laMin},${loMin},${laMax},${loMax}`;
+  const query = `[out:json][timeout:20];(node["aeroway"="aerodrome"](${bbox});way["aeroway"="aerodrome"](${bbox});relation["aeroway"="aerodrome"](${bbox}););out center tags;`;
+
+  const res = await fetch(
+    `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`,
+    { signal: AbortSignal.timeout(20000) }
+  );
+  if (!res.ok) throw new Error(`Overpass ${res.status}`);
+  const data = await res.json();
+
+  return (data.elements as any[])
+    .map((el) => {
+      const tags = el.tags || {};
+      const elLat = el.lat ?? el.center?.lat;
+      const elLon = el.lon ?? el.center?.lon;
+      if (!elLat || !elLon) return null;
+      return {
+        id: el.id,
+        lat: elLat,
+        lon: elLon,
+        name: tags.name || tags["name:en"] || "Unnamed Aerodrome",
+        icao: tags.icao || tags["ref:icao"] || null,
+        iata: tags.iata || tags["ref:iata"] || null,
+        type: tags.aerodrome || "aerodrome",
+      } as Airport;
+    })
+    .filter(Boolean) as Airport[];
+}
+
+// ── localStorage helpers ──────────────────────────────────────────────────────
+
 const GPS_STORAGE_KEY = "overflight_gps_location";
 
 function loadStoredGps(): [number, number] | null {
@@ -41,18 +106,41 @@ function loadStoredGps(): [number, number] | null {
     const raw = localStorage.getItem(GPS_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "number" && typeof parsed[1] === "number") {
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "number" &&
+      typeof parsed[1] === "number"
+    ) {
       return parsed as [number, number];
     }
   } catch {}
   return null;
 }
 
+// ── Map helpers ───────────────────────────────────────────────────────────────
+
+function MapUpdater({ center }: { center: [number, number] }) {
+  const map = useMap();
+  useEffect(() => {
+    map.setView(center, map.getZoom());
+  }, [center, map]);
+  return null;
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
+
 export default function LiveMap() {
   const { data: homeLocation } = useGetHomeLocation();
   const [gpsLocation, setGpsLocationState] = useState<[number, number] | null>(loadStoredGps);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
+
+  // Airport state
+  const [airports, setAirports] = useState<Airport[]>([]);
+  const [showAirports, setShowAirports] = useState(true);
+  const [airportsLoading, setAirportsLoading] = useState(false);
+  const lastFetchKey = useRef<string>("");
 
   const setGpsLocation = useCallback((coords: [number, number] | null) => {
     setGpsLocationState(coords);
@@ -63,13 +151,41 @@ export default function LiveMap() {
     }
   }, []);
 
-  // GPS override takes priority so clicking Acquire GPS is immediately reflected
+  // GPS takes priority over saved home location
   const homeCoords: [number, number] | null = homeLocation
     ? [homeLocation.latitude, homeLocation.longitude]
     : null;
   const center: [number, number] = gpsLocation || homeCoords || DEFAULT_CENTER;
-
   const radius = homeLocation?.radius_km || 50;
+
+  // Fetch airports when center/radius changes — skip 0,0 fallback
+  useEffect(() => {
+    const isDefaultOrZero =
+      (center[0] === 0 && center[1] === 0) ||
+      (center[0] === DEFAULT_CENTER[0] && center[1] === DEFAULT_CENTER[1] && !gpsLocation && !homeCoords);
+
+    // Round to 2dp so tiny GPS drift doesn't retrigger a full fetch
+    const key = `${center[0].toFixed(2)},${center[1].toFixed(2)},${radius}`;
+    if (key === lastFetchKey.current || isDefaultOrZero) return;
+    lastFetchKey.current = key;
+
+    let cancelled = false;
+    setAirportsLoading(true);
+    fetchAirportsFromOverpass(center[0], center[1], radius)
+      .then((data) => {
+        if (!cancelled) setAirports(data);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Could not load airport data from OpenStreetMap");
+      })
+      .finally(() => {
+        if (!cancelled) setAirportsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [center[0].toFixed(2), center[1].toFixed(2), radius]);
 
   const {
     data: flightsData,
@@ -121,12 +237,15 @@ export default function LiveMap() {
       (pos) => {
         setGpsLocation([pos.coords.latitude, pos.coords.longitude]);
         setGpsError(null);
-        toast.success(`GPS acquired: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`);
+        toast.success(
+          `GPS acquired: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`
+        );
       },
       (err) => {
         let msg = err.message;
         if (err.code === 1) {
-          msg = "Location permission denied. Open the app in a new browser tab and allow location access when prompted.";
+          msg =
+            "Location permission denied. Open the app in a new browser tab and allow location access when prompted.";
         } else if (err.code === 2) {
           msg = "Position unavailable — check that location services are enabled on your device.";
         } else if (err.code === 3) {
@@ -143,8 +262,8 @@ export default function LiveMap() {
     <div className="relative w-full h-full bg-background flex flex-col">
       {/* HUD overlay */}
       <div className="absolute top-2 left-2 right-2 md:left-3 md:top-3 md:right-auto z-[1000]">
-        <div className="bg-card/90 backdrop-blur-md border border-border rounded-lg shadow-lg shadow-black/50 overflow-hidden md:w-60">
-          {/* Compact header — always visible */}
+        <div className="bg-card/90 backdrop-blur-md border border-border rounded-lg shadow-lg shadow-black/50 overflow-hidden md:w-64">
+          {/* Always-visible header */}
           <button
             className="w-full flex items-center justify-between px-3 py-2 font-mono text-xs text-primary"
             onClick={() => setPanelOpen((v) => !v)}
@@ -192,18 +311,49 @@ export default function LiveMap() {
                 <span>RADIUS</span>
                 <span className="text-foreground">{radius} km</span>
               </div>
+
+              {/* Airport layer toggle */}
+              <div className="flex justify-between items-center text-muted-foreground border-t border-border pt-2">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block w-2.5 h-2.5 rounded-sm border"
+                    style={{ background: "rgba(251,191,36,0.2)", borderColor: "rgb(251,191,36)" }}
+                  />
+                  AIRPORTS
+                  {airportsLoading && (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin text-muted-foreground" />
+                  )}
+                  {!airportsLoading && airports.length > 0 && (
+                    <span className="text-[9px] text-amber-400 bg-amber-400/10 px-1 rounded">
+                      {airports.length}
+                    </span>
+                  )}
+                </span>
+                <button
+                  onClick={() => setShowAirports((v) => !v)}
+                  className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${
+                    showAirports
+                      ? "border-amber-400/60 text-amber-400 bg-amber-400/10"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {showAirports ? "ON" : "OFF"}
+                </button>
+              </div>
+
               <Button
                 variant="outline"
                 size="sm"
-                className="w-full text-xs font-mono h-7 border-border bg-background hover:bg-accent/10 mt-1"
+                className="w-full text-xs font-mono h-7 border-border bg-background hover:bg-accent/10"
                 onClick={requestGps}
               >
                 <Navigation className="h-3 w-3 mr-1.5" />
                 {gpsLocation ? "UPDATE GPS" : "ACQUIRE GPS"}
               </Button>
+
               {gpsError && (
                 <div className="text-[10px] text-destructive leading-tight pt-1 border-t border-border">
-                  {gpsError.includes("permission denied") || gpsError.includes("denied") ? (
+                  {gpsError.includes("denied") ? (
                     <>
                       <div className="flex items-start gap-1 mb-1">
                         <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
@@ -232,6 +382,7 @@ export default function LiveMap() {
                   )}
                 </div>
               )}
+
               {!gpsLocation && !gpsError && homeCoords && (
                 <div className="text-[10px] text-muted-foreground border-t border-border pt-1">
                   <div className="flex items-center gap-1">
@@ -254,6 +405,7 @@ export default function LiveMap() {
           />
           <MapUpdater center={center} />
 
+          {/* Radar radius circle */}
           <Circle
             center={center}
             radius={radius * 1000}
@@ -266,6 +418,7 @@ export default function LiveMap() {
             }}
           />
 
+          {/* Home center marker */}
           <Marker
             position={center}
             icon={L.divIcon({
@@ -278,6 +431,52 @@ export default function LiveMap() {
             </Popup>
           </Marker>
 
+          {/* Airport markers */}
+          {showAirports &&
+            airports.map((ap) => (
+              <Marker
+                key={ap.id}
+                position={[ap.lat, ap.lon]}
+                icon={createAirportIcon(ap.type === "international" || !!ap.iata)}
+              >
+                <Popup className="custom-popup">
+                  <div className="font-mono space-y-2 p-1 min-w-[180px]">
+                    <div className="border-b border-border pb-1.5">
+                      <div className="font-bold text-amber-400 text-sm leading-tight">{ap.name}</div>
+                      <div className="flex items-center gap-2 mt-1">
+                        {ap.icao && (
+                          <span className="text-[10px] bg-amber-400/10 border border-amber-400/40 text-amber-400 px-1.5 py-0.5 rounded font-bold">
+                            {ap.icao}
+                          </span>
+                        )}
+                        {ap.iata && (
+                          <span className="text-[10px] bg-muted border border-border text-muted-foreground px-1.5 py-0.5 rounded">
+                            {ap.iata}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-3 text-xs">
+                      <div>
+                        <div className="text-muted-foreground text-[10px]">TYPE</div>
+                        <div className="font-medium capitalize">{ap.type}</div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground text-[10px]">COORDS</div>
+                        <div className="font-medium tabular-nums text-[10px]">
+                          {ap.lat.toFixed(3)}, {ap.lon.toFixed(3)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground pt-1 border-t border-border">
+                      Source: OpenStreetMap / OsmAnd
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
+
+          {/* Aircraft markers */}
           {flightsData?.flights?.map(
             (flight: LiveFlight) =>
               flight.latitude &&
