@@ -1,22 +1,26 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Flight Tracker API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: flights
+    description: Live and historical flight data
+  - name: location
+    description: User location management
+  - name: analytics
+    description: Flight analytics and statistics
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +28,265 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /flights/nearby:
+    get:
+      operationId: getNearbyFlights
+      tags: [flights]
+      summary: Get live flights near a location
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: lon
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: radius
+          in: query
+          required: false
+          schema:
+            type: number
+            default: 50
+      responses:
+        "200":
+          description: List of nearby live flights
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NearbyFlightsResponse"
+
+  /flights/history:
+    get:
+      operationId: getFlightHistory
+      tags: [flights]
+      summary: Get historical tracked flights
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: search
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: airline
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: aircraft_type
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: date_from
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: date_to
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Paginated flight history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlightHistoryResponse"
+
+  /flights/history/{id}:
+    get:
+      operationId: getFlightById
+      tags: [flights]
+      summary: Get a single tracked flight record
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Flight record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrackedFlight"
+        "404":
+          description: Not found
+
+  /flights/record:
+    post:
+      operationId: recordFlight
+      tags: [flights]
+      summary: Record a detected flight to history
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FlightInput"
+      responses:
+        "201":
+          description: Flight recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrackedFlight"
+
+  /flights/export:
+    get:
+      operationId: exportFlights
+      tags: [flights]
+      summary: Export flight history as CSV
+      parameters:
+        - name: date_from
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: date_to
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: CSV file
+          content:
+            text/csv:
+              schema:
+                type: string
+
+  /location:
+    get:
+      operationId: getHomeLocation
+      tags: [location]
+      summary: Get the saved home location
+      responses:
+        "200":
+          description: Home location
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeLocation"
+    put:
+      operationId: saveHomeLocation
+      tags: [location]
+      summary: Save the home location
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HomeLocationInput"
+      responses:
+        "200":
+          description: Saved home location
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeLocation"
+
+  /analytics/summary:
+    get:
+      operationId: getAnalyticsSummary
+      tags: [analytics]
+      summary: Get dashboard summary stats
+      responses:
+        "200":
+          description: Analytics summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsSummary"
+
+  /analytics/airlines:
+    get:
+      operationId: getTopAirlines
+      tags: [analytics]
+      summary: Get most common airlines
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: Top airlines
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AirlineCount"
+
+  /analytics/aircraft-types:
+    get:
+      operationId: getTopAircraftTypes
+      tags: [analytics]
+      summary: Get most common aircraft types
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: Top aircraft types
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AircraftTypeCount"
+
+  /analytics/hourly:
+    get:
+      operationId: getHourlyActivity
+      tags: [analytics]
+      summary: Get flights by hour of day (busiest hours)
+      responses:
+        "200":
+          description: Hourly flight counts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HourlyCount"
+
+  /analytics/daily:
+    get:
+      operationId: getDailyActivity
+      tags: [analytics]
+      summary: Get flights by day
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [week, month, year]
+            default: week
+      responses:
+        "200":
+          description: Daily flight counts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DailyCount"
+
 components:
   schemas:
     HealthStatus:
@@ -31,6 +294,242 @@ components:
       properties:
         status:
           type: string
-      required:
-        - status
+      required: [status]
 
+    LiveFlight:
+      type: object
+      properties:
+        icao24:
+          type: string
+        callsign:
+          type: ["string", "null"]
+        origin_country:
+          type: ["string", "null"]
+        longitude:
+          type: ["number", "null"]
+        latitude:
+          type: ["number", "null"]
+        altitude:
+          type: ["number", "null"]
+        velocity:
+          type: ["number", "null"]
+        heading:
+          type: ["number", "null"]
+        vertical_rate:
+          type: ["number", "null"]
+        on_ground:
+          type: boolean
+        squawk:
+          type: ["string", "null"]
+        last_contact:
+          type: integer
+      required: [icao24, on_ground, last_contact]
+
+    NearbyFlightsResponse:
+      type: object
+      properties:
+        flights:
+          type: array
+          items:
+            $ref: "#/components/schemas/LiveFlight"
+        count:
+          type: integer
+        source:
+          type: string
+        timestamp:
+          type: integer
+      required: [flights, count, source, timestamp]
+
+    TrackedFlight:
+      type: object
+      properties:
+        id:
+          type: integer
+        icao24:
+          type: string
+        callsign:
+          type: ["string", "null"]
+        registration:
+          type: ["string", "null"]
+        airline:
+          type: ["string", "null"]
+        aircraft_type:
+          type: ["string", "null"]
+        origin_country:
+          type: ["string", "null"]
+        origin_airport:
+          type: ["string", "null"]
+        destination_airport:
+          type: ["string", "null"]
+        latitude:
+          type: ["number", "null"]
+        longitude:
+          type: ["number", "null"]
+        altitude:
+          type: ["number", "null"]
+        velocity:
+          type: ["number", "null"]
+        heading:
+          type: ["number", "null"]
+        on_ground:
+          type: boolean
+        first_seen:
+          type: string
+        last_seen:
+          type: string
+        home_lat:
+          type: ["number", "null"]
+        home_lon:
+          type: ["number", "null"]
+        distance_km:
+          type: ["number", "null"]
+      required: [id, icao24, on_ground, first_seen, last_seen]
+
+    FlightInput:
+      type: object
+      properties:
+        icao24:
+          type: string
+        callsign:
+          type: ["string", "null"]
+        registration:
+          type: ["string", "null"]
+        airline:
+          type: ["string", "null"]
+        aircraft_type:
+          type: ["string", "null"]
+        origin_country:
+          type: ["string", "null"]
+        origin_airport:
+          type: ["string", "null"]
+        destination_airport:
+          type: ["string", "null"]
+        latitude:
+          type: ["number", "null"]
+        longitude:
+          type: ["number", "null"]
+        altitude:
+          type: ["number", "null"]
+        velocity:
+          type: ["number", "null"]
+        heading:
+          type: ["number", "null"]
+        on_ground:
+          type: boolean
+        home_lat:
+          type: ["number", "null"]
+        home_lon:
+          type: ["number", "null"]
+        distance_km:
+          type: ["number", "null"]
+      required: [icao24, on_ground]
+
+    FlightHistoryResponse:
+      type: object
+      properties:
+        flights:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrackedFlight"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [flights, total, page, limit]
+
+    HomeLocation:
+      type: object
+      properties:
+        id:
+          type: integer
+        label:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        radius_km:
+          type: number
+        updated_at:
+          type: string
+      required: [id, label, latitude, longitude, radius_km, updated_at]
+
+    HomeLocationInput:
+      type: object
+      properties:
+        label:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        radius_km:
+          type: number
+      required: [label, latitude, longitude, radius_km]
+
+    AnalyticsSummary:
+      type: object
+      properties:
+        total_flights:
+          type: integer
+        flights_today:
+          type: integer
+        flights_this_week:
+          type: integer
+        flights_this_month:
+          type: integer
+        unique_airlines:
+          type: integer
+        unique_aircraft_types:
+          type: integer
+        avg_altitude:
+          type: ["number", "null"]
+        avg_velocity:
+          type: ["number", "null"]
+      required:
+        [
+          total_flights,
+          flights_today,
+          flights_this_week,
+          flights_this_month,
+          unique_airlines,
+          unique_aircraft_types,
+        ]
+
+    AirlineCount:
+      type: object
+      properties:
+        airline:
+          type: string
+        count:
+          type: integer
+      required: [airline, count]
+
+    AircraftTypeCount:
+      type: object
+      properties:
+        aircraft_type:
+          type: string
+        count:
+          type: integer
+      required: [aircraft_type, count]
+
+    HourlyCount:
+      type: object
+      properties:
+        hour:
+          type: integer
+        count:
+          type: integer
+      required: [hour, count]
+
+    DailyCount:
+      type: object
+      properties:
+        date:
+          type: string
+        count:
+          type: integer
+      required: [date, count]
