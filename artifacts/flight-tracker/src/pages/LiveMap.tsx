@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from "react-le
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useGetNearbyFlights, useGetHomeLocation, useRecordFlight } from "@workspace/api-client-react";
-import { Navigation, AlertTriangle, Loader2, ChevronDown, ChevronUp } from "lucide-react";
+import { Navigation, AlertTriangle, Loader2, ChevronDown, ChevronUp, MapPin } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -37,11 +37,14 @@ const createPlaneIcon = (heading: number | null) =>
 export default function LiveMap() {
   const { data: homeLocation } = useGetHomeLocation();
   const [gpsLocation, setGpsLocation] = useState<[number, number] | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
 
-  const center = homeLocation
-    ? ([homeLocation.latitude, homeLocation.longitude] as [number, number])
-    : gpsLocation || DEFAULT_CENTER;
+  // GPS override takes priority so clicking Acquire GPS is immediately reflected
+  const homeCoords: [number, number] | null = homeLocation
+    ? [homeLocation.latitude, homeLocation.longitude]
+    : null;
+  const center: [number, number] = gpsLocation || homeCoords || DEFAULT_CENTER;
 
   const radius = homeLocation?.radius_km || 50;
 
@@ -83,17 +86,34 @@ export default function LiveMap() {
   }, [flightsData, homeLocation, recordFlight]);
 
   const requestGps = useCallback(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setGpsLocation([pos.coords.latitude, pos.coords.longitude]);
-          toast.success("GPS location acquired");
-        },
-        (err) => toast.error(`GPS Error: ${err.message}`)
-      );
-    } else {
-      toast.error("Geolocation not supported");
+    setGpsError(null);
+    if (!navigator.geolocation) {
+      const msg = "Geolocation not supported by this browser";
+      setGpsError(msg);
+      toast.error(msg);
+      return;
     }
+    toast.info("Requesting GPS…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsLocation([pos.coords.latitude, pos.coords.longitude]);
+        setGpsError(null);
+        toast.success(`GPS acquired: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`);
+      },
+      (err) => {
+        let msg = err.message;
+        if (err.code === 1) {
+          msg = "Location permission denied. Open the app in a new browser tab and allow location access when prompted.";
+        } else if (err.code === 2) {
+          msg = "Position unavailable — check that location services are enabled on your device.";
+        } else if (err.code === 3) {
+          msg = "GPS timed out. Try again or set coordinates manually in Settings.";
+        }
+        setGpsError(msg);
+        toast.error(msg, { duration: 8000 });
+      },
+      { timeout: 10000, enableHighAccuracy: false }
+    );
   }, []);
 
   return (
@@ -135,7 +155,12 @@ export default function LiveMap() {
           {panelOpen && (
             <div className="px-3 pb-3 border-t border-border space-y-2 pt-2 font-mono text-xs">
               <div className="flex justify-between text-muted-foreground">
-                <span>CENTER</span>
+                <span className="flex items-center gap-1">
+                  CENTER
+                  {gpsLocation && (
+                    <span className="text-[9px] text-primary bg-primary/10 px-1 rounded">GPS</span>
+                  )}
+                </span>
                 <span className="text-foreground tabular-nums">
                   {center[0].toFixed(3)}, {center[1].toFixed(3)}
                 </span>
@@ -151,8 +176,47 @@ export default function LiveMap() {
                 onClick={requestGps}
               >
                 <Navigation className="h-3 w-3 mr-1.5" />
-                ACQUIRE GPS
+                {gpsLocation ? "UPDATE GPS" : "ACQUIRE GPS"}
               </Button>
+              {gpsError && (
+                <div className="text-[10px] text-destructive leading-tight pt-1 border-t border-border">
+                  {gpsError.includes("permission denied") || gpsError.includes("denied") ? (
+                    <>
+                      <div className="flex items-start gap-1 mb-1">
+                        <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+                        <span>Permission denied by browser.</span>
+                      </div>
+                      <div className="text-muted-foreground">
+                        Open the app in a{" "}
+                        <a
+                          href={window.location.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-primary underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          new tab
+                        </a>{" "}
+                        and allow location, or set coordinates in{" "}
+                        <span className="text-primary">Settings</span>.
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-start gap-1">
+                      <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+                      <span>{gpsError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+              {!gpsLocation && !gpsError && homeCoords && (
+                <div className="text-[10px] text-muted-foreground border-t border-border pt-1">
+                  <div className="flex items-center gap-1">
+                    <MapPin className="h-2.5 w-2.5" />
+                    Using saved home location
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
