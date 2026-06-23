@@ -34,11 +34,34 @@ const createPlaneIcon = (heading: number | null) =>
     iconAnchor: [11, 11],
   });
 
+const GPS_STORAGE_KEY = "overflight_gps_location";
+
+function loadStoredGps(): [number, number] | null {
+  try {
+    const raw = localStorage.getItem(GPS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "number" && typeof parsed[1] === "number") {
+      return parsed as [number, number];
+    }
+  } catch {}
+  return null;
+}
+
 export default function LiveMap() {
   const { data: homeLocation } = useGetHomeLocation();
-  const [gpsLocation, setGpsLocation] = useState<[number, number] | null>(null);
+  const [gpsLocation, setGpsLocationState] = useState<[number, number] | null>(loadStoredGps);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
+
+  const setGpsLocation = useCallback((coords: [number, number] | null) => {
+    setGpsLocationState(coords);
+    if (coords) {
+      localStorage.setItem(GPS_STORAGE_KEY, JSON.stringify(coords));
+    } else {
+      localStorage.removeItem(GPS_STORAGE_KEY);
+    }
+  }, []);
 
   // GPS override takes priority so clicking Acquire GPS is immediately reflected
   const homeCoords: [number, number] | null = homeLocation
