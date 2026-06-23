@@ -71,10 +71,12 @@ async function fetchAirportsFromOverpass(
   const bbox = `${laMin},${loMin},${laMax},${loMax}`;
   const query = `[out:json][timeout:20];(node["aeroway"="aerodrome"](${bbox});way["aeroway"="aerodrome"](${bbox});relation["aeroway"="aerodrome"](${bbox}););out center tags;`;
 
-  const res = await fetch(
-    `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`,
-    { signal: AbortSignal.timeout(20000) }
-  );
+  const res = await fetch("https://overpass-api.de/api/interpreter", {
+    method: "POST",
+    body: query,
+    headers: { "Content-Type": "text/plain" },
+    signal: AbortSignal.timeout(20000),
+  });
   if (!res.ok) throw new Error(`Overpass ${res.status}`);
   const data = await res.json();
 
@@ -180,15 +182,18 @@ export default function LiveMap() {
   const center: [number, number] = gpsLocation || homeCoords || DEFAULT_CENTER;
   const radius = homeLocation?.radius_km || 50;
 
-  // Fetch airports when center/radius changes — skip 0,0 fallback
+  // Fetch airports when center/radius changes — only skip when using the NYC
+  // default with no GPS and no saved home (meaning the user hasn't set a location yet)
   useEffect(() => {
-    const isDefaultOrZero =
-      (center[0] === 0 && center[1] === 0) ||
-      (center[0] === DEFAULT_CENTER[0] && center[1] === DEFAULT_CENTER[1] && !gpsLocation && !homeCoords);
+    const isUnconfigured =
+      center[0] === DEFAULT_CENTER[0] &&
+      center[1] === DEFAULT_CENTER[1] &&
+      !gpsLocation &&
+      !homeCoords;
 
     // Round to 2dp so tiny GPS drift doesn't retrigger a full fetch
     const key = `${center[0].toFixed(2)},${center[1].toFixed(2)},${radius}`;
-    if (key === lastFetchKey.current || isDefaultOrZero) return;
+    if (key === lastFetchKey.current || isUnconfigured) return;
     lastFetchKey.current = key;
 
     let cancelled = false;
@@ -197,8 +202,11 @@ export default function LiveMap() {
       .then((data) => {
         if (!cancelled) setAirports(data);
       })
-      .catch(() => {
-        if (!cancelled) toast.error("Could not load airport data from OpenStreetMap");
+      .catch((err) => {
+        if (!cancelled) {
+          console.error("Airport fetch failed:", err);
+          toast.error("Could not load airport data from OpenStreetMap");
+        }
       })
       .finally(() => {
         if (!cancelled) setAirportsLoading(false);
