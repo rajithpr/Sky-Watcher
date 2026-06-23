@@ -146,8 +146,24 @@ export default function LiveMap() {
 
   // Projected track state
   const [showTracks, setShowTracks] = useState(true);
-
   const trackMinutes = 5; // projection length
+
+  // Naked-eye visibility filter
+  const [showNakedEye, setShowNakedEye] = useState(true);
+  const nakedEyeRadiusKm = 3; // flights visible overhead
+
+  // Small haversine for client-side filtering
+  function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
 
   // Compute projected destination point after `minutes` at current speed/heading
   function projectTrack(
@@ -393,6 +409,25 @@ export default function LiveMap() {
                 </button>
               </div>
 
+              {/* Naked-eye visibility toggle */}
+              <div className="flex justify-between items-center text-muted-foreground pt-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block w-2 h-2 rounded-full bg-destructive" />
+                  OVERHEAD
+                  <span className="text-[9px] text-muted-foreground">(&lt; {nakedEyeRadiusKm} km)</span>
+                </span>
+                <button
+                  onClick={() => setShowNakedEye((v) => !v)}
+                  className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${
+                    showNakedEye
+                      ? "border-red-500/60 text-red-500 bg-red-500/10"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {showNakedEye ? "ON" : "OFF"}
+                </button>
+              </div>
+
               <Button
                 variant="outline"
                 size="sm"
@@ -469,6 +504,21 @@ export default function LiveMap() {
               dashArray: "4 4",
             }}
           />
+
+          {/* Naked-eye visibility zone */}
+          {showNakedEye && (
+            <Circle
+              center={center}
+              radius={nakedEyeRadiusKm * 1000}
+              pathOptions={{
+                color: "rgb(239,68,68)",
+                fillColor: "rgb(239,68,68)",
+                fillOpacity: 0.08,
+                weight: 1,
+                dashArray: "2 3",
+              }}
+            />
+          )}
 
           {/* Home center marker */}
           <Marker
@@ -574,34 +624,52 @@ export default function LiveMap() {
                           {flight.origin_country}
                         </Badge>
                       </div>
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                        <div>
-                          <div className="text-muted-foreground text-[10px]">ALTITUDE</div>
-                          <div className="font-medium">
-                            {flight.altitude
-                              ? `${Math.round(flight.altitude * 3.28084).toLocaleString()} FT`
-                              : "N/A"}
+                      {(() => {
+                        const dist = haversineKm(center[0], center[1], flight.latitude, flight.longitude);
+                        const isOverhead = dist <= nakedEyeRadiusKm;
+                        return (
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                            <div>
+                              <div className="text-muted-foreground text-[10px]">ALTITUDE</div>
+                              <div className="font-medium">
+                                {flight.altitude
+                                  ? `${Math.round(flight.altitude * 3.28084).toLocaleString()} FT`
+                                  : "N/A"}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground text-[10px]">SPEED</div>
+                              <div className="font-medium">
+                                {flight.velocity
+                                  ? `${Math.round(flight.velocity * 1.94384)} KTS`
+                                  : "N/A"}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground text-[10px]">HEADING</div>
+                              <div className="font-medium">
+                                {flight.heading ? `${Math.round(flight.heading)}°` : "N/A"}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground text-[10px]">DISTANCE</div>
+                              <div className={`font-medium ${isOverhead ? "text-red-500 font-bold" : ""}`}>
+                                {dist.toFixed(1)} km{isOverhead ? " ★" : ""}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground text-[10px]">ICAO24</div>
+                              <div className="font-medium">{flight.icao24.toUpperCase()}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground text-[10px]">VISIBILITY</div>
+                              <div className={`font-medium text-[10px] ${isOverhead ? "text-red-500" : "text-muted-foreground"}`}>
+                                {isOverhead ? "NAKED-EYE VISIBLE" : "Telescope only"}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                        <div>
-                          <div className="text-muted-foreground text-[10px]">SPEED</div>
-                          <div className="font-medium">
-                            {flight.velocity
-                              ? `${Math.round(flight.velocity * 1.94384)} KTS`
-                              : "N/A"}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-muted-foreground text-[10px]">HEADING</div>
-                          <div className="font-medium">
-                            {flight.heading ? `${Math.round(flight.heading)}°` : "N/A"}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-muted-foreground text-[10px]">ICAO24</div>
-                          <div className="font-medium">{flight.icao24.toUpperCase()}</div>
-                        </div>
-                      </div>
+                        );
+                      })()}
                     </div>
                   </Popup>
                 </Marker>
