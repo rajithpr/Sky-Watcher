@@ -319,6 +319,8 @@ export default function LiveMap() {
                 <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
               ) : flightsError ? (
                 <AlertTriangle className="h-3 w-3 text-destructive" />
+              ) : flightsData?.error ? (
+                <AlertTriangle className="h-3 w-3 text-amber-500" />
               ) : (
                 <span className="h-2 w-2 rounded-full bg-primary animate-pulse inline-block" />
               )}
@@ -437,6 +439,15 @@ export default function LiveMap() {
                 <Navigation className="h-3 w-3 mr-1.5" />
                 {gpsLocation ? "UPDATE GPS" : "ACQUIRE GPS"}
               </Button>
+
+              {flightsData?.error && (
+                <div className="text-[10px] text-amber-500 leading-tight pt-1 border-t border-border">
+                  <div className="flex items-start gap-1">
+                    <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+                    <span>Radar source: {flightsData.error}</span>
+                  </div>
+                </div>
+              )}
 
               {gpsError && (
                 <div className="text-[10px] text-destructive leading-tight pt-1 border-t border-border">

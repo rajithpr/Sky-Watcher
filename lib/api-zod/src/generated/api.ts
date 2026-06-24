@@ -44,7 +44,8 @@ export const GetNearbyFlightsResponse = zod.object({
 })),
   "count": zod.number(),
   "source": zod.string(),
-  "timestamp": zod.number()
+  "timestamp": zod.number(),
+  "error": zod.string().nullish()
 })
 
 

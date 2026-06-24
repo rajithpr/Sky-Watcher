@@ -44,18 +44,33 @@ router.get("/flights/nearby", async (req, res) => {
 
   try {
     const url = `https://opensky-network.org/api/states/all?lamin=${laMin}&lomin=${loMin}&lamax=${laMax}&lomax=${loMax}`;
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(10000),
-      headers: { "User-Agent": "OverFlight/1.0 (open-source flight tracker)" },
-    });
 
-    if (!response.ok) {
+    // Retry up to 3 times with exponential backoff
+    let response: Response | null = null;
+    let lastError: unknown = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        response = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
+          headers: { "User-Agent": "OverFlight/1.0 (open-source flight tracker)" },
+        });
+        if (response.ok) break;
+        lastError = new Error(`HTTP ${response.status}`);
+      } catch (err) {
+        lastError = err;
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, attempt * 1000));
+        }
+      }
+    }
+
+    if (!response || !response.ok) {
       res.status(200).json({
         flights: [],
         count: 0,
         source: "opensky-network.org",
         timestamp: Math.floor(Date.now() / 1000),
-        error: `OpenSky returned ${response.status}`,
+        error: lastError instanceof Error ? lastError.message : "OpenSky unavailable",
       });
       return;
     }

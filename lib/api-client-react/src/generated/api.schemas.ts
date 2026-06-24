@@ -38,6 +38,8 @@ export interface NearbyFlightsResponse {
   count: number;
   source: string;
   timestamp: number;
+  /** @nullable */
+  error?: string | null;
 }
 
 export interface TrackedFlight {

@@ -338,6 +338,8 @@ components:
           type: string
         timestamp:
           type: integer
+        error:
+          type: ["string", "null"]
       required: [flights, count, source, timestamp]
 
     TrackedFlight:
