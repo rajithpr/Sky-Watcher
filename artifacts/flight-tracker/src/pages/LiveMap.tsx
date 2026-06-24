@@ -239,7 +239,7 @@ export default function LiveMap() {
     error: flightsError,
   } = useGetNearbyFlights(
     { lat: center[0], lon: center[1], radius },
-    { query: { enabled: !!center, refetchInterval: 15000 } }
+    { query: { enabled: !!center, refetchInterval: 30000 } }
   );
 
   const recordFlight = useRecordFlight();
@@ -325,6 +325,16 @@ export default function LiveMap() {
                 <span className="h-2 w-2 rounded-full bg-primary animate-pulse inline-block" />
               )}
               <span>RADAR ACTIVE</span>
+              {flightsData?.stale && (
+                <span className="text-[9px] text-amber-500 font-bold bg-amber-500/10 px-1 rounded">
+                  STALE
+                </span>
+              )}
+              {flightsData?.cached && !flightsData?.stale && (
+                <span className="text-[9px] text-muted-foreground font-bold bg-muted/40 px-1 rounded">
+                  CACHED
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <Badge
@@ -444,7 +454,10 @@ export default function LiveMap() {
                 <div className="text-[10px] text-amber-500 leading-tight pt-1 border-t border-border">
                   <div className="flex items-start gap-1">
                     <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
-                    <span>Radar source: {flightsData.error}</span>
+                    <span>
+                      Radar source: {flightsData.error}
+                      {flightsData.staleAgeSec && ` (${flightsData.staleAgeSec}s old)`}
+                    </span>
                   </div>
                 </div>
               )}

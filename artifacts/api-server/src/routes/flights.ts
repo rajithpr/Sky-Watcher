@@ -12,6 +12,17 @@ import {
 
 const router = Router();
 
+// ── Simple in-memory cache for OpenSky responses ────────────────────
+interface CacheEntry {
+  flights: any[];
+  count: number;
+  timestamp: number;
+  fetchedAt: number;
+  error?: string | null;
+}
+const cache = new Map<string, CacheEntry>();
+const CACHE_TTL_MS = 60000; // 60 seconds
+
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -33,6 +44,11 @@ function boundingBox(lat: number, lon: number, radiusKm: number) {
   };
 }
 
+function cacheKey(lat: number, lon: number, radius: number): string {
+  // Round to 2dp so tiny GPS drift doesn't break cache
+  return `${lat.toFixed(2)},${lon.toFixed(2)},${radius.toFixed(0)}`;
+}
+
 router.get("/flights/nearby", async (req, res) => {
   const parsed = GetNearbyFlightsQueryParams.safeParse(req.query);
   if (!parsed.success) {
@@ -41,17 +57,42 @@ router.get("/flights/nearby", async (req, res) => {
   }
   const { lat, lon, radius = 50 } = parsed.data;
   const { laMin, laMax, loMin, loMax } = boundingBox(lat, lon, radius);
+  const key = cacheKey(lat, lon, radius);
+  const cached = cache.get(key);
+  const now = Date.now();
+
+  // If we have any cache entry (success or failure), serve it immediately
+  // This prevents request flooding when the source is down
+  if (cached && now - cached.fetchedAt < CACHE_TTL_MS) {
+    const fromCache = cached.error ? " (stale cache)" : " (cached)";
+    res.json({
+      flights: cached.flights,
+      count: cached.count,
+      source: "opensky-network.org" + fromCache,
+      timestamp: cached.timestamp,
+      cached: true,
+      stale: !!cached.error,
+      staleAgeSec: Math.floor((now - cached.fetchedAt) / 1000),
+      error: cached.error ?? null,
+    });
+    return;
+  }
+
+  // Try to fetch fresh data
+  const url = `https://opensky-network.org/api/states/all?lamin=${laMin}&lomin=${loMin}&lamax=${laMax}&lomax=${loMax}`;
+  let flights: any[] = [];
+  let count = 0;
+  let timestamp = Math.floor(Date.now() / 1000);
+  let error: string | null = null;
+  let fetched = false;
 
   try {
-    const url = `https://opensky-network.org/api/states/all?lamin=${laMin}&lomin=${loMin}&lamax=${laMax}&lomax=${loMax}`;
-
-    // Retry up to 3 times with exponential backoff
     let response: Response | null = null;
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         response = await fetch(url, {
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(8000),
           headers: { "User-Agent": "OverFlight/1.0 (open-source flight tracker)" },
         });
         if (response.ok) break;
@@ -64,51 +105,62 @@ router.get("/flights/nearby", async (req, res) => {
       }
     }
 
-    if (!response || !response.ok) {
-      res.status(200).json({
-        flights: [],
-        count: 0,
-        source: "opensky-network.org",
-        timestamp: Math.floor(Date.now() / 1000),
-        error: lastError instanceof Error ? lastError.message : "OpenSky unavailable",
-      });
-      return;
+    if (response && response.ok) {
+      const data = await response.json() as { time: number; states: unknown[][] | null };
+      const states = data.states ?? [];
+      flights = states.map((s: unknown[]) => ({
+        icao24: String(s[0] ?? ""),
+        callsign: s[1] ? String(s[1]).trim() || null : null,
+        origin_country: s[2] ? String(s[2]) : null,
+        longitude: s[5] != null ? Number(s[5]) : null,
+        latitude: s[6] != null ? Number(s[6]) : null,
+        altitude: s[7] != null ? Number(s[7]) : null,
+        velocity: s[9] != null ? Number(s[9]) : null,
+        heading: s[10] != null ? Number(s[10]) : null,
+        vertical_rate: s[11] != null ? Number(s[11]) : null,
+        on_ground: Boolean(s[8]),
+        squawk: s[14] ? String(s[14]) : null,
+        last_contact: Number(s[4] ?? 0),
+      })).filter((f) => f.latitude != null && f.longitude != null && haversineKm(lat, lon, f.latitude!, f.longitude!) <= radius);
+      count = flights.length;
+      timestamp = data.time ?? timestamp;
+      fetched = true;
+    } else {
+      error = lastError instanceof Error ? lastError.message : "OpenSky unavailable";
     }
-
-    const data = await response.json() as { time: number; states: unknown[][] | null };
-    const states = data.states ?? [];
-
-    const flights = states.map((s: unknown[]) => ({
-      icao24: String(s[0] ?? ""),
-      callsign: s[1] ? String(s[1]).trim() || null : null,
-      origin_country: s[2] ? String(s[2]) : null,
-      longitude: s[5] != null ? Number(s[5]) : null,
-      latitude: s[6] != null ? Number(s[6]) : null,
-      altitude: s[7] != null ? Number(s[7]) : null,
-      velocity: s[9] != null ? Number(s[9]) : null,
-      heading: s[10] != null ? Number(s[10]) : null,
-      vertical_rate: s[11] != null ? Number(s[11]) : null,
-      on_ground: Boolean(s[8]),
-      squawk: s[14] ? String(s[14]) : null,
-      last_contact: Number(s[4] ?? 0),
-    })).filter((f) => f.latitude != null && f.longitude != null && haversineKm(lat, lon, f.latitude!, f.longitude!) <= radius);
-
-    res.json({
-      flights,
-      count: flights.length,
-      source: "opensky-network.org",
-      timestamp: data.time ?? Math.floor(Date.now() / 1000),
-    });
   } catch (err) {
+    error = "OpenSky API unreachable";
     req.log.warn({ err }, "OpenSky fetch failed");
-    res.status(200).json({
-      flights: [],
-      count: 0,
-      source: "opensky-network.org",
-      timestamp: Math.floor(Date.now() / 1000),
-      error: "OpenSky API unavailable",
-    });
   }
+
+  // If fetch failed but we have stale cache, serve it
+  if (!fetched && cached) {
+    const ageSec = Math.floor((now - cached.fetchedAt) / 1000);
+    res.json({
+      flights: cached.flights,
+      count: cached.count,
+      source: "opensky-network.org (stale cache)",
+      timestamp: cached.timestamp,
+      cached: true,
+      stale: true,
+      staleAgeSec: ageSec,
+      error: error ?? cached.error ?? null,
+    });
+    return;
+  }
+
+  // ALWAYS cache the result, whether success or failure.
+  // When the source is down this prevents every request from timing out.
+  cache.set(key, { flights, count, timestamp, fetchedAt: now, error });
+
+  res.json({
+    flights,
+    count,
+    source: "opensky-network.org",
+    timestamp,
+    cached: false,
+    error,
+  });
 });
 
 router.get("/flights/history", async (req, res) => {

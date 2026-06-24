@@ -14,4 +14,7 @@ export interface NearbyFlightsResponse {
   timestamp: number;
   /** @nullable */
   error?: string | null;
+  cached?: boolean;
+  stale?: boolean;
+  staleAgeSec?: number;
 }

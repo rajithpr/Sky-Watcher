@@ -340,6 +340,12 @@ components:
           type: integer
         error:
           type: ["string", "null"]
+        cached:
+          type: boolean
+        stale:
+          type: boolean
+        staleAgeSec:
+          type: integer
       required: [flights, count, source, timestamp]
 
     TrackedFlight:
