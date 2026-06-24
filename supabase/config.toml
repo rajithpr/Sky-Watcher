@@ -1,0 +1,4 @@
+project_id = "overflight"
+
+[functions]
+verify_jwt = false

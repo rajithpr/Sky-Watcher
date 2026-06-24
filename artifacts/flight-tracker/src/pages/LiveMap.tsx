@@ -2,12 +2,12 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
-import { useGetNearbyFlights, useGetHomeLocation, useRecordFlight } from "@workspace/api-client-react";
+import { useGetNearbyFlights, useGetHomeLocation, useRecordFlight } from "@/hooks/use-supabase-api";
 import { Navigation, AlertTriangle, Loader2, ChevronDown, ChevronUp, MapPin } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { LiveFlight } from "@workspace/api-client-react/src/generated/api.schemas";
+import { LiveFlight } from "@/hooks/use-supabase-api";
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
