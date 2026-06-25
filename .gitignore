@@ -2,7 +2,10 @@
 
 # compiled output
 dist
+dist-ssr
+build
 tmp
+temp
 out-tsc
 *.tsbuildinfo
 .expo
@@ -10,6 +13,7 @@ out-tsc
 
 # dependencies
 node_modules
+.pnpm-store/
 
 # IDEs and editors
 /.idea
@@ -27,19 +31,45 @@ node_modules
 !.vscode/launch.json
 !.vscode/extensions.json
 
+# environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.pem
+*.key
+*.p8
+*.p12
+*.crt
+*.cert
+*.jks
+*.keystore
+secrets.*
+*secret*
+*credentials*
+service-account*.json
+
 # misc
 /.sass-cache
 /connect.lock
 /coverage
+coverage/
+*.lcov
 /libpeerconnection.log
 npm-debug.log
 yarn-error.log
+pnpm-debug.log
+pnpm-error.log
 testem.log
 /typings
+*.log
+logs/
 
 # System Files
 .DS_Store
 Thumbs.db
+desktop.ini
 
 .cursor/rules/nx-rules.mdc
 .github/instructions/nx.instructions.md
@@ -47,3 +77,19 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+.config/
+
+# Supabase local development
+supabase/.branches/
+supabase/.temp/
+supabase/.env
+supabase/.env.*
+supabase/.postgres/
+supabase/.storage/
+
+# Generated artifacts
+artifacts/**/dist/
+artifacts/**/.vite/
+artifacts/**/.turbo/
+artifacts/**/coverage/
+artifacts/**/node_modules/
